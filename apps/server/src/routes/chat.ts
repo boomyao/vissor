@@ -6,9 +6,9 @@ import type {
   UserMessage,
 } from '@vissor/shared'
 import { requireAuth } from '../auth.js'
-import { MAX_IMAGE_COUNT } from '@vissor/shared'
+import { MAX_IMAGE_COUNT, prepareRepair } from '@vissor/shared'
 import { appendUserMessage, cancelTurn, runTurn } from '../codex.js'
-import { getProject, readAssetsIndex } from '../store.js'
+import { getProject, readAssetsIndex, readChat, readItems } from '../store.js'
 
 export async function chatRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth)
@@ -18,7 +18,7 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
       projectId,
       turnId,
       text,
-      attachedAssetIds,
+      repair,
       variantCount,
       stylePreset,
       aspectRatio,
@@ -35,10 +35,21 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(404).send({ error: 'not_found' })
     }
 
+    let repairJob
+    if (repair) {
+      const [chat, items] = await Promise.all([readChat(projectId), readItems(projectId)])
+      if (chat.some(m => m.turnId === turnId || (m.role === 'agent' && m.status === 'streaming'))) {
+        return reply.code(409).send({ error: 'turn_in_progress' })
+      }
+      repairJob = prepareRepair(chat, items, repair)
+      if (!repairJob) return reply.code(400).send({ error: 'invalid_repair_targets' })
+    }
+    const attachedAssetIds = repairJob?.attachedAssetIds ?? req.body.attachedAssetIds ?? []
     const assets = await readAssetsIndex(projectId)
     const attachedImagePaths: string[] = []
-    for (const id of attachedAssetIds ?? []) {
+    for (const id of attachedAssetIds) {
       const a = assets[id]
+      if (!a && repairJob) return reply.code(400).send({ error: 'missing_repair_input' })
       if (a) attachedImagePaths.push(a.absPath)
     }
 
@@ -47,11 +58,12 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
       role: 'user',
       turnId,
       text,
-      attachedAssetIds: attachedAssetIds ?? [],
-      variantCount,
+      attachedAssetIds,
+      repair,
+      variantCount: repairJob?.edits.length ?? variantCount,
       stylePreset,
-      aspectRatio,
-      reasoningEffort,
+      aspectRatio: repairJob?.plan.aspectRatio ?? aspectRatio,
+      reasoningEffort: repairJob?.reasoningEffort ?? reasoningEffort,
       createdAt: Date.now(),
     }
     await appendUserMessage(projectId, userMessage)
@@ -61,10 +73,11 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
       turnId,
       text,
       attachedImagePaths,
-      variantCount,
+      repairJob,
+      variantCount: userMessage.variantCount,
       stylePreset,
-      aspectRatio,
-      reasoningEffort,
+      aspectRatio: userMessage.aspectRatio,
+      reasoningEffort: userMessage.reasoningEffort,
     }).catch((err) => {
       app.log.error({ err, projectId, turnId }, 'runTurn failed')
     })

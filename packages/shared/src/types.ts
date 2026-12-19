@@ -1,4 +1,4 @@
-import type { GenerationPlan, QualityReview } from './generation.js'
+import type { GenerationPlan, QualityReview, RepairRequest } from './generation.js'
 
 export type ProjectId = string
 export type TurnId = string
@@ -88,6 +88,7 @@ export interface UserMessage {
   text: string
   /** Asset ids attached to the turn (reference images). */
   attachedAssetIds: string[]
+  repair?: RepairRequest
   /** Variant count requested at send time, for Retry. */
   variantCount?: number
   /** Style preset requested at send time, for Retry. */

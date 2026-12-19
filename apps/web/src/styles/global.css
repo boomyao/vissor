@@ -255,7 +255,7 @@ textarea::placeholder {
   margin: 3px 0 0;
 }
 
-.product-finding button {
+.product-preview {
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 0;
@@ -269,4 +269,45 @@ textarea::placeholder {
   width: 50px;
   height: 50px;
   object-fit: contain;
+}
+
+.product-finding-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.product-finding-actions, .product-finding-actions label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.product-finding-actions input {
+  margin: 0;
+  accent-color: var(--accent-ink);
+  width: 15px;
+  height: 15px;
+}
+
+.product-finding-actions button {
+  padding: 4px 8px;
+  border-radius: 7px;
+}
+
+.product-repair-footer {
+  margin-top: 10px;
+  font-size: 11px;
+}
+
+.product-repair-footer button {
+  width: 100%;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--ink);
+  color: var(--card);
+  border-radius: 8px;
+  padding: 8px;
+  margin-bottom: 6px;
 }

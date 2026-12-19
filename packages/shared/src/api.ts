@@ -1,7 +1,7 @@
 // Wire types for the HTTP/SSE API.
 
 import type { AgentErrorKind, Asset, CanvasItem, ChatMessage, Project, ProjectSnapshot, TurnId } from './types.js'
-import type { GenerationPlan, QualityReview } from './generation.js'
+import type { GenerationPlan, QualityReview, RepairRequest } from './generation.js'
 
 /** Built-in style presets selectable from the command bar. */
 export type StylePreset =
@@ -37,6 +37,7 @@ export interface ChatSendRequest {
   text: string
   /** Asset ids to attach as reference images. */
   attachedAssetIds: string[]
+  repair?: RepairRequest
   variantCount?: number
   /** Optional style preset applied to the prompt. */
   stylePreset?: StylePreset

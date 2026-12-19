@@ -48,6 +48,20 @@ export function CommandBar(): JSX.Element {
     useState<ReasoningEffort>('medium')
   const fileRef = useRef<HTMLInputElement>(null)
   const textAreaRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    const form = textAreaRef.current?.form
+    const parent = form?.parentElement
+    if (!form || !parent) return
+    const observer = new ResizeObserver(() => {
+      const space = parent.getBoundingClientRect().bottom - form.getBoundingClientRect().top
+      parent.style.setProperty('--chat-bottom', `${space + 10}px`)
+    })
+    observer.observe(form)
+    return () => {
+      observer.disconnect()
+      parent.style.removeProperty('--chat-bottom')
+    }
+  }, [narrow])
 
   // External "prefill + focus" trigger. Anyone (e.g. TileMenu's
   // "Generate more like this") can dispatch

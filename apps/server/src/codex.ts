@@ -10,6 +10,7 @@ import type {
   ChatMessage,
   GenerationPlan,
   QualityReview,
+  prepareRepair,
   UserMessage,
 } from '@vissor/shared'
 import { ASPECT_DIMS, imageSlotPosition, REVIEW_STATUS } from '@vissor/shared'
@@ -19,7 +20,7 @@ import { resolveCodex } from './codexPath.js'
 import { ensureWatcher, flushWatcher, setHandler } from './imageWatcher.js'
 import { runExclusive } from './mutex.js'
 import { turnScratchDir } from './paths.js'
-import { buildPromptForCodex, parseGenerationPlan, PLAN_PREFIX } from './systemPrompt.js'
+import { buildPromptForCodex, buildRepairPrompt, parseGenerationPlan, PLAN_PREFIX } from './systemPrompt.js'
 import {
   appendChat,
   appendItemOp,
@@ -60,6 +61,7 @@ interface RunTurnParams {
   turnId: string
   text: string
   attachedImagePaths: string[]
+  repairJob?: NonNullable<ReturnType<typeof prepareRepair>>
   variantCount?: number
   stylePreset?: string
   aspectRatio?: string
@@ -306,6 +308,7 @@ async function runTurnInner(params: RunTurnParams): Promise<void> {
     status: 'streaming',
     text: '',
     producedItemIds: [],
+    generationPlan: params.repairJob?.plan,
     createdAt: Date.now(),
   }
   await appendChat(projectId, agent)
@@ -314,10 +317,13 @@ async function runTurnInner(params: RunTurnParams): Promise<void> {
     turnId,
     agentMessageId,
   })
+  if (params.repairJob) {
+    projectBus.publish(projectId, { kind: 'turn.plan', turnId, plan: params.repairJob.plan })
+  }
   projectBus.publish(projectId, {
     kind: 'turn.status',
     turnId,
-    statusLine: 'Planning images…',
+    statusLine: params.repairJob ? 'Repairing images…' : 'Planning images…',
   })
 
   try {
@@ -417,7 +423,8 @@ async function runTurnCore({
   // won't reliably pick the image-generation tool without a strong
   // instruction to do so — and will happily hallucinate PNG bytes
   // into apply_patch if left to its own devices.
-  const promptForCodex = buildPromptForCodex({
+  const { repairJob } = params
+  const promptForCodex = repairJob ? buildRepairPrompt(repairJob.plan, repairJob.edits) : buildPromptForCodex({
     userText: text,
     attachmentCount: attachedImagePaths.length,
     variantCount: requestedVariantCount,
@@ -444,11 +451,12 @@ async function runTurnCore({
       agentMessageId,
       priorSessionId: initialPriorSessionId,
       attachmentCount: attachedImagePaths.length,
+      fixedPlan: repairJob?.plan,
       commonArgs,
       promptForCodex,
       aspectRatio,
     })
-    if (lastResult.canceled) break
+    if (lastResult.canceled || repairJob) break
     if (!isRetryableFailure(lastResult)) break
     if (attempt >= MAX_ATTEMPTS) break
     const elapsed = Date.now() - turnStartedAt
@@ -498,7 +506,9 @@ async function runTurnCore({
       projectBus.publish(projectId, { kind: 'turn.status', turnId, statusLine: REVIEW_STATUS })
       qualityReview = await reviewProducts({
         model: CODEX_MODEL,
-        brief: text,
+        brief: repairJob
+          ? `${text}\nOnly evaluate the new edits. The last ${repairJob.edits.length} reference images are flawed originals to compare against, never evidence of product specifications. Check these issues in order: ${JSON.stringify(repairJob.edits)}`
+          : text,
         references: attachedImagePaths,
         plan: result.plan,
         outputs: result.outputs,
@@ -557,6 +567,7 @@ interface OneAttemptParams {
   turnId: string
   agentMessageId: string
   attachmentCount: number
+  fixedPlan?: GenerationPlan
   priorSessionId: string | undefined
   commonArgs: string[]
   promptForCodex: string
@@ -625,8 +636,8 @@ async function runOneAttempt(p: OneAttemptParams): Promise<AttemptResult> {
 
   // Per-attempt state.
   let variantCount = 0
-  let plan: GenerationPlan | null = null
-  let requestedCount: number | undefined
+  let plan: GenerationPlan | null = p.fixedPlan ?? null
+  let requestedCount = plan?.images.length
   const ingestedAssets = new Set<string>()
   const outputs: ReviewImage[] = []
   let finalizeTimer: ReturnType<typeof setTimeout> | undefined

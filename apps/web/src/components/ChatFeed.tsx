@@ -5,11 +5,11 @@ import type {
   ReasoningEffort,
   StylePreset,
 } from '@vissor/shared'
-import { DEFAULT_IMAGE_COUNT, REVIEW_STATUS } from '@vissor/shared'
+import { REVIEW_STATUS } from '@vissor/shared'
 import { ProductDetails, ReviewResults } from './ProductDetails.js'
 import { useStore } from '../store/store.js'
 import { api } from '../lib/api.js'
-import { fitCameraTo } from '../lib/camera.js'
+import { sendFollowUp } from '../lib/followUp.js'
 import { useT, type I18nKey } from '../lib/i18n/index.js'
 import { useIsNarrow } from '../lib/useIsNarrow.js'
 
@@ -51,7 +51,7 @@ export function ChatFeed(): JSX.Element | null {
         title={t('chat.show')}
         style={{
           position: 'absolute',
-          bottom: narrow ? 96 : 120,
+          bottom: 'var(--chat-bottom, 150px)',
           right: narrow ? 8 : 12,
           background: 'var(--card)',
           border: '1px solid var(--line)',
@@ -90,10 +90,10 @@ export function ChatFeed(): JSX.Element | null {
     <div
       style={{
         position: 'absolute',
-        bottom: narrow ? 96 : 120,
+        bottom: 'var(--chat-bottom, 150px)',
         right: narrow ? 8 : 12,
         width: narrow ? 'calc(100vw - 16px)' : 320,
-        maxHeight: narrow ? 'min(38vh, 300px)' : 'calc(100vh - 220px)',
+        maxHeight: `min(${narrow ? '38vh, 300px' : '100vh'}, 100vh - var(--chat-bottom, 150px) - 75px)`,
         background: 'var(--card)',
         border: '1px solid var(--line)',
         borderRadius: 'var(--radius-lg)',
@@ -245,7 +245,7 @@ export function ChatFeed(): JSX.Element | null {
                 ))}
               </div>
             )}
-            {m.role === 'agent' && m.qualityReview && <ReviewResults review={m.qualityReview} />}
+            {m.role === 'agent' && m.qualityReview && <ReviewResults turnId={m.turnId} review={m.qualityReview} />}
             {m.role === 'agent' && m.status === 'failed' && (
               <RetryButton turnId={m.turnId} />
             )}
@@ -312,11 +312,8 @@ function FailureNote({
 
 function RetryButton({ turnId }: { turnId: string }): JSX.Element | null {
   const t = useT()
-  const project = useStore((s) => s.project)
   const chat = useStore((s) => s.chat)
   const activeTurnId = useStore((s) => s.activeTurnId)
-  const startPendingSkeletons = useStore((s) => s.startPendingSkeletons)
-  const clearPendingSkeletons = useStore((s) => s.clearPendingSkeletons)
 
   // The matching user message carries the original turn inputs.
   const userMsg = chat.find(
@@ -324,71 +321,15 @@ function RetryButton({ turnId }: { turnId: string }): JSX.Element | null {
   )
   if (!userMsg || userMsg.role !== 'user') return null
 
-  const onClick = async () => {
-    if (!project || activeTurnId) return
-    const newTurnId = crypto.randomUUID()
-    const payload = {
-      projectId: project.id,
-      turnId: newTurnId,
-      text: userMsg.text,
-      attachedAssetIds: userMsg.attachedAssetIds,
-      variantCount: userMsg.variantCount,
-      stylePreset: (userMsg.stylePreset as StylePreset | undefined) ?? undefined,
-      aspectRatio: (userMsg.aspectRatio as AspectRatio | undefined) ?? undefined,
-      reasoningEffort:
-        (userMsg.reasoningEffort as ReasoningEffort | undefined) ?? undefined,
-    }
-    useStore.setState((s) => ({
-      chat: [
-        ...s.chat,
-        {
-          id: crypto.randomUUID(),
-          role: 'user',
-          turnId: newTurnId,
-          text: userMsg.text,
-          attachedAssetIds: userMsg.attachedAssetIds,
-          variantCount: userMsg.variantCount,
-          stylePreset: userMsg.stylePreset,
-          aspectRatio: userMsg.aspectRatio,
-          reasoningEffort: userMsg.reasoningEffort,
-          createdAt: Date.now(),
-        },
-        {
-          id: crypto.randomUUID(),
-          role: 'agent',
-          turnId: newTurnId,
-          status: 'streaming',
-          text: '',
-          statusLine: 'Thinking',
-          producedItemIds: [],
-          createdAt: Date.now(),
-        },
-      ],
-      activeTurnId: newTurnId,
-    }))
-    startPendingSkeletons(
-      newTurnId,
-      userMsg.variantCount ?? DEFAULT_IMAGE_COUNT,
-      (userMsg.aspectRatio as AspectRatio | undefined) ?? 'square',
-    )
-    const slots = useStore.getState().pendingSkeletons[newTurnId]
-    if (slots && slots.length) {
-      useStore.getState().setCamera(fitCameraTo(slots))
-    }
-    try {
-      await api.sendChat(payload)
-    } catch (err) {
-      clearPendingSkeletons(newTurnId)
-      useStore.setState((s) => ({
-        chat: s.chat.map((m) =>
-          m.role === 'agent' && m.turnId === newTurnId
-            ? { ...m, status: 'failed', error: String(err) }
-            : m,
-        ),
-        activeTurnId: null,
-      }))
-    }
-  }
+  const onClick = () => sendFollowUp({
+    text: userMsg.text,
+    attachedAssetIds: userMsg.attachedAssetIds,
+    variantCount: userMsg.variantCount,
+    stylePreset: userMsg.stylePreset as StylePreset | undefined,
+    aspectRatio: userMsg.aspectRatio as AspectRatio | undefined,
+    reasoningEffort: userMsg.reasoningEffort as ReasoningEffort | undefined,
+    repair: userMsg.repair,
+  })
 
   return (
     <button
