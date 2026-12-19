@@ -274,6 +274,8 @@ export const useStore = create<AppState>((set, get) => ({
             camera: s.activeTurnId === event.turnId && slots.length ? fitCameraTo(slots) : s.camera,
           }
         }
+        case 'turn.review':
+          return { chat: withAgentMessage(s.chat, event.turnId, { qualityReview: event.review }) }
         case 'turn.text.delta':
           return {
             chat: s.chat.map((m) =>

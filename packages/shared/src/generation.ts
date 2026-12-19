@@ -3,8 +3,20 @@ import type { CanvasItem } from './types.js'
 
 export const MAX_IMAGE_COUNT = 12
 export const DEFAULT_IMAGE_COUNT = 1
+export const REVIEW_STATUS = 'Reviewing product images'
+
+export interface ProductPlan {
+  facts: string[]
+  style: string
+  shots: { layout: string; copy: string; refs: number[] }[]
+}
+
+export type QualityReview =
+  | { status: 'reviewed'; checks: { itemId: string; issues: string[] }[] }
+  | { status: 'unavailable' | 'canceled' }
 
 export interface GenerationPlan {
+  product?: ProductPlan | null
   images: string[]
   aspectRatio?: AspectRatio
 }

@@ -36,7 +36,7 @@ export function ContextDrawer(): JSX.Element | null {
         top: 12,
         right: 12,
         bottom: 12,
-        width: 360,
+        width: 'min(360px, calc(100vw - 24px))',
         background: 'var(--bg-elev)',
         border: '1px solid var(--border)',
         borderRadius: 'var(--radius-lg)',

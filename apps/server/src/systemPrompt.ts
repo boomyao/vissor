@@ -1,4 +1,4 @@
-import { ASPECT_DIMS, DEFAULT_IMAGE_COUNT, MAX_IMAGE_COUNT, type GenerationPlan } from '@vissor/shared'
+import { ASPECT_DIMS, DEFAULT_IMAGE_COUNT, MAX_IMAGE_COUNT, type GenerationPlan, type ProductPlan } from '@vissor/shared'
 
 export const PLAN_PREFIX = 'VISSOR_IMAGE_PLAN'
 
@@ -6,6 +6,13 @@ const MAX_REFERENCES = 5
 
 const BASE_RULES =
   'Generate images using the built-in `image_gen` tool. Do not invoke the `imagegen` skill, shell commands, or apply_patch. First distinguish the attached input references from the requested output images. A numbered list of different deliverables means separate images with separate purposes, not variants of the entire list. Before calling any tools, send an assistant commentary message consisting of VISSOR_IMAGE_PLAN followed by one line of JSON: {"images":["short title for output 1","short title for output 2"],"aspectRatio":"square"}. List every requested output in order, using the user’s language for titles. aspectRatio may be square, portrait, landscape, or wide; omit it if unspecified. This is a machine-readable plan, not text to draw in the images. Then call image_gen exactly once PER planned image, sequentially in plan order, generating one standalone image file per call. Each tool prompt must describe ONLY that output’s purpose plus shared product, reference, language, dimensions and style requirements. Explicitly request one standalone image in each call. Never combine separate deliverables into a collage, contact sheet, tiled grid, or multipanel image. A comparison or detail layout requested within one deliverable is allowed. Keep the product identity and visual style consistent across the set. Do not invent product specifications absent from the references. Do not invent filenames or claim output you did not generate. After the last planned call, stop generating and send a concise final answer in the user’s language. State the actual number produced, identify missing outputs by title, and mention any known inaccuracies. Do not end with a progress update.'
+
+const PRODUCT_RULES = [
+  'For a product listing, e-commerce image set or retail label, include a product object INSIDE the same VISSOR_IMAGE_PLAN JSON before generating. Omit it for unrelated work and simple local edits. Use this shape: "product":{"facts":["verified fact and source"],"style":"shared visual direction","shots":[{"layout":"purpose and composition","copy":"exact on-image text","refs":[1,2]}]}. Include exactly one shot per images entry in order. Write planning notes in the user’s language.',
+  'Build facts from the current brief, original product and specification sheet. Record sources by input number. Lock appearance, geometry, markings, pack count, included accessories, dimensions, units, materials, claims and restrictions when known. Preserve qualifiers. Separate conflicting or uncertain details from facts and omit unsupported claims. Never import competitor specifications, text or branding. Do not carry a different product over from prior turns.',
+  'Set one palette, typography, lighting and spacing system for the whole set. Give each shot a distinct message and composition. Write concise, natural copy in the requested market language, checking terminology, numbers and conversions across shots. For Japanese use idiomatic retail Japanese and short mobile-readable lines. Use an empty copy string for text-free outputs. For a white-background hero show the actual sale contents on pure white without added captions, props or badges unless requested.',
+  `refs are original 1-based attachment indices, sorted and unique, at most ${MAX_REFERENCES} per shot. Use [] when no attachments. For each image_gen call apply the matching shot and references, shared style, exact planned copy and relevant locked facts. Keep counts and real-world contact points physically plausible. Do not render source labels or planning notes. Never automatically redraw for quality issues.`,
+].join(' ')
 
 const ASPECT_DESCRIPTIONS: Record<string, string> = {
   square: 'Canvas: 1:1 square.',
@@ -48,6 +55,7 @@ export function buildPromptForCodex(opts: {
   parts.push(
     `When using references, select them separately for each output before calling image_gen. Supply at most ${MAX_REFERENCES} distinct original paths in referenced_image_paths, in their original relative order. Check the count before calling. Refer to images in the tool prompt by their positions in the selected subset. Never substitute a generated result for an original unless the user requests it.`,
     BASE_RULES,
+    PRODUCT_RULES,
     `The user’s explicit output count or list takes precedence over the UI count. If neither is specified, produce ${opts.variantCount ?? DEFAULT_IMAGE_COUNT} image(s); only use visual variants when no distinct purposes are requested. Plan at most ${MAX_IMAGE_COUNT} outputs per turn. If the user requests more, clearly state the limit and which remaining outputs are deferred.`,
   )
   if (opts.stylePreset && STYLE_DESCRIPTIONS[opts.stylePreset]) {
@@ -60,7 +68,23 @@ export function buildPromptForCodex(opts: {
   return parts.join('\n\n')
 }
 
-export function parseGenerationPlan(text: string): {
+function parseProduct(value: unknown, count: number, attachmentCount: number): ProductPlan | undefined {
+  if (!value || typeof value !== 'object') return
+  const { facts, style, shots } = value as ProductPlan
+  if (!Array.isArray(facts) || !facts.length || !facts.every(f => typeof f === 'string' && f.trim())) return
+  if (typeof style !== 'string' || !style.trim() || !Array.isArray(shots) || shots.length !== count) return
+  const checked: ProductPlan['shots'] = []
+  for (const shot of shots) {
+    if (!shot || typeof shot.layout !== 'string' || !shot.layout.trim() || typeof shot.copy !== 'string') return
+    const refs = shot.refs
+    if (!Array.isArray(refs) || refs.length > MAX_REFERENCES ||
+        !refs.every((n, i) => Number.isInteger(n) && n > (i ? refs[i - 1] : 0) && n <= attachmentCount)) return
+    checked.push({ layout: shot.layout, copy: shot.copy, refs })
+  }
+  return { facts, style, shots: checked }
+}
+
+export function parseGenerationPlan(text: string, attachmentCount: number): {
   plan: GenerationPlan
   text: string
 } | null {
@@ -96,7 +120,11 @@ export function parseGenerationPlan(text: string): {
     const before = text.slice(0, marker.index).replace(/```(?:json)?\s*$/, '').trim()
     const after = text.slice(end).replace(/^\s*```/, '').trim()
     return {
-      plan: { images: value.images.map((title: string) => title.trim()), aspectRatio: value.aspectRatio },
+      plan: {
+        images: value.images.map((title: string) => title.trim()),
+        aspectRatio: value.aspectRatio,
+        product: value.product == null ? undefined : parseProduct(value.product, value.images.length, attachmentCount) ?? null,
+      },
       text: [before, after].filter(Boolean).join('\n\n'),
     }
   } catch {

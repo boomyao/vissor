@@ -1,4 +1,4 @@
-import type { GenerationPlan } from './generation.js'
+import type { GenerationPlan, QualityReview } from './generation.js'
 
 export type ProjectId = string
 export type TurnId = string
@@ -129,6 +129,7 @@ export interface AgentMessage {
   /** Items the agent attached to this turn — canvas ids, not inlined. */
   producedItemIds: ItemId[]
   generationPlan?: GenerationPlan
+  qualityReview?: QualityReview
   error?: string
   errorKind?: AgentErrorKind
   createdAt: number

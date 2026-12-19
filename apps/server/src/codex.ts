@@ -9,10 +9,12 @@ import type {
   CanvasItem,
   ChatMessage,
   GenerationPlan,
+  QualityReview,
   UserMessage,
 } from '@vissor/shared'
-import { ASPECT_DIMS, imageSlotPosition } from '@vissor/shared'
+import { ASPECT_DIMS, imageSlotPosition, REVIEW_STATUS } from '@vissor/shared'
 import { projectBus } from './bus.js'
+import { reviewProducts, type ReviewImage } from './productReview.js'
 import { resolveCodex } from './codexPath.js'
 import { ensureWatcher, flushWatcher, setHandler } from './imageWatcher.js'
 import { runExclusive } from './mutex.js'
@@ -218,6 +220,8 @@ export async function cancelAndWaitForProjectIdle(
 }
 
 interface AttemptResult {
+  plan: GenerationPlan | null
+  outputs: ReviewImage[]
   variantCount: number
   textChunks: string[]
   turnError: string | null
@@ -439,6 +443,7 @@ async function runTurnCore({
       turnId,
       agentMessageId,
       priorSessionId: initialPriorSessionId,
+      attachmentCount: attachedImagePaths.length,
       commonArgs,
       promptForCodex,
       aspectRatio,
@@ -481,6 +486,31 @@ async function runTurnCore({
     })
   }
   const result = lastResult!
+  let qualityReview: QualityReview | undefined
+  if (!result.canceled && result.plan?.product !== undefined && result.outputs.length) {
+    const controller = new AbortController()
+    cancelHandles.set(projectId, { turnId, cancel: () => controller.abort() })
+    try {
+      const messages = await readChat(projectId)
+      await rewriteChat(projectId, messages.map(m => m.role === 'agent' && m.id === agentMessageId
+        ? { ...m, statusLine: REVIEW_STATUS, text: result.textChunks.join('\n\n') }
+        : m))
+      projectBus.publish(projectId, { kind: 'turn.status', turnId, statusLine: REVIEW_STATUS })
+      qualityReview = await reviewProducts({
+        model: CODEX_MODEL,
+        brief: text,
+        references: attachedImagePaths,
+        plan: result.plan,
+        outputs: result.outputs,
+        signal: controller.signal,
+      })
+    } catch (err) {
+      if (!controller.signal.aborted) console.warn(`[codex:${projectId}] product review failed`, err)
+      qualityReview = { status: controller.signal.aborted ? 'canceled' : 'unavailable' }
+    } finally {
+      cancelHandles.delete(projectId)
+    }
+  }
 
   // 4. Finalise agent message. Everything in the attempt loop was
   //    attempt-local; here we do the one-time chat.jsonl rewrite and
@@ -496,12 +526,15 @@ async function runTurnCore({
       ...m,
       status: result.didFail ? 'failed' : 'completed',
       text: finalText || m.text,
+      qualityReview,
+      statusLine: undefined,
       error: result.errorText,
       errorKind,
       completedAt: Date.now(),
     } satisfies AgentMessage
   })
   await rewriteChat(projectId, finalChat)
+  if (qualityReview) projectBus.publish(projectId, { kind: 'turn.review', turnId, review: qualityReview })
   // Send one final text snapshot so any client that only subscribed late
   // has the aggregated result even if they missed the deltas.
   if (finalText) {
@@ -523,6 +556,7 @@ interface OneAttemptParams {
   projectId: string
   turnId: string
   agentMessageId: string
+  attachmentCount: number
   priorSessionId: string | undefined
   commonArgs: string[]
   promptForCodex: string
@@ -594,6 +628,7 @@ async function runOneAttempt(p: OneAttemptParams): Promise<AttemptResult> {
   let plan: GenerationPlan | null = null
   let requestedCount: number | undefined
   const ingestedAssets = new Set<string>()
+  const outputs: ReviewImage[] = []
   let finalizeTimer: ReturnType<typeof setTimeout> | undefined
   let receivedFinalAnswer = false
   let stdoutBuf = ''
@@ -699,7 +734,7 @@ async function runOneAttempt(p: OneAttemptParams): Promise<AttemptResult> {
         const raw = (item as { text?: string }).text ?? ''
         let t = raw.trim()
         if (raw.includes(PLAN_PREFIX)) {
-          const parsed = parseGenerationPlan(raw)
+          const parsed = parseGenerationPlan(raw, p.attachmentCount)
           if (!parsed) throw new Error('Invalid generation plan. Please retry.')
           t = parsed.text
           if (!plan && variantCount === 0) {
@@ -768,6 +803,7 @@ async function runOneAttempt(p: OneAttemptParams): Promise<AttemptResult> {
       asset.height ?? tileDims?.h ?? 512,
       tileDims,
     )
+    outputs.push({ itemId: item.id, path: asset.absPath, width: asset.width, height: asset.height })
     const idx = variantCount
     variantCount++
     touchActivity()
@@ -810,9 +846,10 @@ async function runOneAttempt(p: OneAttemptParams): Promise<AttemptResult> {
     setHandler(projectId, (abs) => enqueue(() => onImageProduced(abs)))
   }
 
-  child.stdout.on('data', (chunk: Buffer) => {
+  child.stdout.setEncoding('utf8')
+  child.stdout.on('data', (chunk: string) => {
     touchActivity()
-    stdoutBuf += chunk.toString('utf8')
+    stdoutBuf += chunk
     const lines = stdoutBuf.split('\n')
     stdoutBuf = lines.pop() ?? ''
     for (const line of lines) void enqueue(() => handleLine(line))
@@ -872,6 +909,8 @@ async function runOneAttempt(p: OneAttemptParams): Promise<AttemptResult> {
     : undefined
 
   return {
+    plan,
+    outputs,
     variantCount,
     textChunks,
     turnError,

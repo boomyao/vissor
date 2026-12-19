@@ -1,7 +1,7 @@
 // Wire types for the HTTP/SSE API.
 
 import type { AgentErrorKind, Asset, CanvasItem, ChatMessage, Project, ProjectSnapshot, TurnId } from './types.js'
-import type { GenerationPlan } from './generation.js'
+import type { GenerationPlan, QualityReview } from './generation.js'
 
 /** Built-in style presets selectable from the command bar. */
 export type StylePreset =
@@ -59,6 +59,7 @@ export type ChatStreamEvent =
   | { kind: 'turn.plan'; turnId: TurnId; plan: GenerationPlan }
   | { kind: 'turn.text.delta'; turnId: TurnId; delta: string }
   | { kind: 'turn.text.final'; turnId: TurnId; text: string }
+  | { kind: 'turn.review'; turnId: TurnId; review: QualityReview }
   | { kind: 'turn.completed'; turnId: TurnId }
   | {
       kind: 'turn.failed'

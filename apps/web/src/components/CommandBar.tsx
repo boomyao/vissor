@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReasoningEffort } from '@vissor/shared'
-import { DEFAULT_IMAGE_COUNT, MAX_IMAGE_COUNT } from '@vissor/shared'
+import { DEFAULT_IMAGE_COUNT, MAX_IMAGE_COUNT, REVIEW_STATUS } from '@vissor/shared'
 import { useStore } from '../store/store.js'
 import { api } from '../lib/api.js'
 import { fitCameraTo } from '../lib/camera.js'
@@ -219,9 +219,10 @@ export function CommandBar(): JSX.Element {
   }, [activeTurnId, project])
 
   const lastAgent = [...chat].reverse().find((m) => m.role === 'agent')
+  const reviewing = lastAgent?.role === 'agent' && lastAgent.statusLine === REVIEW_STATUS
   const statusPill =
     activeTurnId && lastAgent?.role === 'agent'
-      ? lastAgent.statusLine ?? 'Working'
+      ? reviewing ? t('product.reviewing') : lastAgent.statusLine ?? 'Working'
       : null
 
   return (
@@ -452,9 +453,9 @@ export function CommandBar(): JSX.Element {
                 fontSize: 13,
                 fontWeight: 500,
               }}
-              title={t('command.cancelTurnTitle')}
+              title={t(reviewing ? 'product.stop' : 'command.cancelTurnTitle')}
             >
-              {t('command.cancelTurn')}
+              {t(reviewing ? 'product.stop' : 'command.cancelTurn')}
             </button>
           ) : (
             <button

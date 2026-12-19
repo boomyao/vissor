@@ -203,3 +203,70 @@ textarea::placeholder {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+.product-plan, .product-review {
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  color: var(--ink-dim);
+  border-top: 1px solid var(--line-soft);
+  margin-top: 4px;
+  padding-top: 6px;
+}
+
+.product-plan summary {
+  cursor: pointer;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.product-plan ul {
+  margin: 6px 0;
+  padding-left: 16px;
+}
+
+.product-plan > div, .product-finding {
+  border-top: 1px solid var(--line-soft);
+  padding-top: 7px;
+  margin-top: 7px;
+}
+
+.product-copy {
+  white-space: pre-wrap;
+  background: var(--paper);
+  padding: 5px 8px;
+  margin: 4px 0;
+  border-radius: 5px;
+  color: var(--ink);
+}
+
+.product-finding {
+  display: flex;
+  align-items: start;
+  gap: 9px;
+  color: var(--ink);
+}
+
+.product-finding strong {
+  color: var(--accent-ink);
+}
+
+.product-finding p {
+  margin: 3px 0 0;
+}
+
+.product-finding button {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0;
+  background: var(--paper);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.product-finding img {
+  display: block;
+  width: 50px;
+  height: 50px;
+  object-fit: contain;
+}

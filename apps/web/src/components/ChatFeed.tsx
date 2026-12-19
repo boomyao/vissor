@@ -5,7 +5,8 @@ import type {
   ReasoningEffort,
   StylePreset,
 } from '@vissor/shared'
-import { DEFAULT_IMAGE_COUNT } from '@vissor/shared'
+import { DEFAULT_IMAGE_COUNT, REVIEW_STATUS } from '@vissor/shared'
+import { ProductDetails, ReviewResults } from './ProductDetails.js'
 import { useStore } from '../store/store.js'
 import { api } from '../lib/api.js'
 import { fitCameraTo } from '../lib/camera.js'
@@ -32,7 +33,7 @@ export function ChatFeed(): JSX.Element | null {
   }, [collapsed])
 
   useEffect(() => {
-    if (collapsed) return
+    if (collapsed || scrollRef.current?.querySelector('.product-plan[open]:focus-within')) return
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
   }, [chat, collapsed])
 
@@ -193,7 +194,7 @@ export function ChatFeed(): JSX.Element | null {
                     letterSpacing: 0,
                   }}
                 >
-                  ● {m.statusLine ?? t('chat.statusThinking')}…
+                  ● {m.statusLine === REVIEW_STATUS ? t('product.reviewing') : m.statusLine ?? t('chat.statusThinking')}…
                 </span>
               )}
               {m.role === 'agent' && m.status === 'failed' && (
@@ -239,11 +240,12 @@ export function ChatFeed(): JSX.Element | null {
             {m.role === 'agent' && m.generationPlan && (
               <div style={{ fontSize: 12, color: 'var(--ink-dim)', lineHeight: 1.5 }}>
                 <div>{t('chat.imageProgress', { done: m.producedItemIds.length, total: m.generationPlan.images.length })}</div>
-                {m.generationPlan.images.map((title, index) => (
+                {m.generationPlan.product ? <ProductDetails plan={m.generationPlan} /> : m.generationPlan.images.map((title, index) => (
                   <div key={index}>{index + 1}. {title}</div>
                 ))}
               </div>
             )}
+            {m.role === 'agent' && m.qualityReview && <ReviewResults review={m.qualityReview} />}
             {m.role === 'agent' && m.status === 'failed' && (
               <RetryButton turnId={m.turnId} />
             )}
