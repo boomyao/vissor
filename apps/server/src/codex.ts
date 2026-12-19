@@ -42,7 +42,7 @@ type CodexJson =
   | Record<string, unknown>
 
 type CodexItem =
-  | { type: 'agent_message'; text?: string }
+  | { type: 'agent_message'; text?: string; phase?: string }
   | { type: 'reasoning'; text?: string }
   | { type: 'command_execution'; command?: string }
   | { type: 'file_change'; path?: string }
@@ -88,6 +88,7 @@ const DEAD_AIR_MS = readPositiveIntEnv(
   'VISSOR_CODEX_DEAD_AIR_MS',
   DEFAULT_DEAD_AIR_MS,
 )
+const FINALIZE_MS = readPositiveIntEnv('VISSOR_CODEX_FINALIZE_MS', 30_000)
 const MAX_ATTEMPTS = 3
 const RETRY_BACKOFF_MS = [2_000, 8_000]
 const RETRY_BUDGET_MS = readPositiveIntEnv(
@@ -414,8 +415,7 @@ async function runTurnCore({
   // into apply_patch if left to its own devices.
   const promptForCodex = buildPromptForCodex({
     userText: text,
-    hasAttachments: attachedImagePaths.length > 0,
-    isResume: !!initialPriorSessionId,
+    attachmentCount: attachedImagePaths.length,
     variantCount: requestedVariantCount,
     stylePreset,
     aspectRatio,
@@ -594,7 +594,8 @@ async function runOneAttempt(p: OneAttemptParams): Promise<AttemptResult> {
   let plan: GenerationPlan | null = null
   let requestedCount: number | undefined
   const ingestedAssets = new Set<string>()
-  let killTimer: ReturnType<typeof setTimeout> | undefined
+  let finalizeTimer: ReturnType<typeof setTimeout> | undefined
+  let receivedFinalAnswer = false
   let stdoutBuf = ''
   // Codex 0.122 can emit multiple `item.completed` agent_messages per turn
   // (e.g. a reasoning preamble + the final answer). We concatenate them in
@@ -611,15 +612,6 @@ async function runOneAttempt(p: OneAttemptParams): Promise<AttemptResult> {
     return work
   }
 
-  // Force-exit guard. Two scenarios:
-  //   (a) "got what we asked for" — once variantCount >= requestedCount,
-  //       codex could still try (and fail) to produce "extras"; kill it
-  //       eagerly so the user's UI doesn't sit in Thinking… forever.
-  //   (b) "dead air" — codex sometimes enters a stream-disconnect retry
-  //       loop (OpenAI backend flaking). We detect this as: no stdout
-  //       AND no new image files for DEAD_AIR_MS; force-kill.
-  // When WE choose to kill, we flip `ourKill` so the exit-handler
-  // doesn't mis-classify it as a crash.
   let ourKill = false
   let stalled = false
   let canceled = false
@@ -651,7 +643,7 @@ async function runOneAttempt(p: OneAttemptParams): Promise<AttemptResult> {
   // first image_gen output. Keep the guard configurable so production
   // can trade faster failure detection for fewer false stalls.
   const deadAirTimer = setInterval(() => {
-    if (ourKill) return
+    if (ourKill || finalizeTimer) return
     const idle = Date.now() - lastActivity
     if (idle > SLOW_WARN_MS && !slowWarned) {
       slowWarned = true
@@ -727,6 +719,7 @@ async function runOneAttempt(p: OneAttemptParams): Promise<AttemptResult> {
           }
         }
         if (t) {
+          if (item.phase === 'final_answer') receivedFinalAnswer = true
           const delta = textChunks.length ? '\n\n' + t : t
           textChunks.push(t)
           // Stream the chunk to any connected client so the UI updates
@@ -784,7 +777,7 @@ async function runOneAttempt(p: OneAttemptParams): Promise<AttemptResult> {
     const done = idx + 1
     const line =
       done >= requestedCount
-        ? 'Polishing…'
+        ? 'Finishing summary…'
         : `Generating ${done + 1} of ${requestedCount}…`
     projectBus.publish(pid, {
       kind: 'turn.status',
@@ -792,16 +785,16 @@ async function runOneAttempt(p: OneAttemptParams): Promise<AttemptResult> {
       statusLine: line,
     })
     projectBus.publish(pid, { kind: 'item.added', item: item as CanvasItem })
-    // Early-exit: we've produced the requested count. codex sometimes
-    // keeps trying to emit "extras" or enters a retry loop; kill it
-    // now rather than letting the UI sit in Thinking… for minutes.
-    if (done >= requestedCount && !ourKill) {
-      ourKill = true
-      // Small grace so codex can flush its last few events (turn.completed
-      // or the final agent_message text) before we send SIGTERM.
-      killTimer = setTimeout(() => {
-        if (!child.killed) child.kill('SIGTERM')
-      }, 1_500)
+    if (done === requestedCount && !ourKill && child.exitCode === null) {
+      finalizeTimer = setTimeout(() => {
+        if (ourKill || child.exitCode !== null || child.signalCode !== null) return
+        console.warn(`[codex:${projectId}] finalization timed out after ${FINALIZE_MS}ms with ${done} images`)
+        ourKill = true
+        child.kill('SIGTERM')
+        finalizeTimer = setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+        }, 3_000)
+      }, FINALIZE_MS)
     }
     // Track it on the agent message — rewrite chat log.
     const chat = await readChat(pid)
@@ -836,7 +829,7 @@ async function runOneAttempt(p: OneAttemptParams): Promise<AttemptResult> {
   } finally {
     setHandler(projectId, null)
     clearInterval(deadAirTimer)
-    clearTimeout(killTimer)
+    clearTimeout(finalizeTimer)
     const h = cancelHandles.get(projectId)
     if (h && h.turnId === turnId) cancelHandles.delete(projectId)
     await rm(scratch, { recursive: true, force: true }).catch(() => undefined)
@@ -860,6 +853,11 @@ async function runOneAttempt(p: OneAttemptParams): Promise<AttemptResult> {
     (ourKill && variantCount === 0 && stalled) ||
     cleanExitNoOutput ||
     incomplete
+  if (!didFail && !receivedFinalAnswer && variantCount === requestedCount) {
+    textChunks.push(/\p{Script=Han}/u.test(promptForCodex)
+      ? `已生成 ${variantCount} 张图片，已全部添加到画布。`
+      : `Added ${variantCount} ${variantCount === 1 ? 'image' : 'images'} to the canvas.`)
+  }
   const errorText = didFail
     ? turnError ??
       (incomplete
